@@ -6,31 +6,28 @@ import { compareByDateThenDeliveryNumber, firstDayOfCurrentMonthInTimezone, toda
 
 type Client = SupabaseClient<Database>;
 
-/** Todas las estadísticas del Dashboard salen de consultas reales, nunca de valores fijos. */
+/** Agregados del Dashboard calculados en Postgres (RPC get_dashboard_stats, 0013).
+ *  Una sola llamada, sin traer filas a la aplicación. Escala igual con 10 o 10.000 conduces. */
 export async function getDashboardStats(supabase: Client): Promise<DashboardStats> {
   const today = todayIsoInTimezone(BUSINESS_TIMEZONE);
   const monthStart = firstDayOfCurrentMonthInTimezone(BUSINESS_TIMEZONE);
 
-  const [todayRows, monthRows] = await Promise.all([
-    supabase.from("delivery_notes").select("ration_quantity, school_id").eq("date", today).eq("status", "active"),
-    supabase.from("delivery_notes").select("ration_quantity").gte("date", monthStart).lte("date", today).eq("status", "active"),
-  ]);
+  const { data, error } = await supabase.rpc("get_dashboard_stats", {
+    p_today: today,
+    p_month_start: monthStart,
+  });
 
-  if (todayRows.error) console.error("getDashboardStats (today) error", todayRows.error.message);
-  if (monthRows.error) console.error("getDashboardStats (month) error", monthRows.error.message);
+  if (error) {
+    console.error("getDashboardStats error", error.message);
+    return { deliveriesToday: 0, rationsToday: 0, schoolsServedToday: 0, rationsThisMonth: 0 };
+  }
 
-  const todayData = todayRows.data ?? [];
-  const monthData = monthRows.data ?? [];
-
-  const rationsToday = todayData.reduce((sum, row) => sum + (row.ration_quantity ?? 0), 0);
-  const uniqueSchoolsToday = new Set(todayData.map((row) => row.school_id)).size;
-  const rationsThisMonth = monthData.reduce((sum, row) => sum + (row.ration_quantity ?? 0), 0);
-
+  const raw = (data ?? {}) as Partial<Record<keyof DashboardStats, number>>;
   return {
-    deliveriesToday: todayData.length,
-    rationsToday,
-    schoolsServedToday: uniqueSchoolsToday,
-    rationsThisMonth,
+    deliveriesToday: Number(raw.deliveriesToday ?? 0),
+    rationsToday: Number(raw.rationsToday ?? 0),
+    schoolsServedToday: Number(raw.schoolsServedToday ?? 0),
+    rationsThisMonth: Number(raw.rationsThisMonth ?? 0),
   };
 }
 

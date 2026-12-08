@@ -27,12 +27,6 @@ interface PageProps {
 export default async function ConducesPage({ searchParams }: PageProps) {
   const params = searchParams;
   const supabase = await createClient();
-  const [profile, company, closedPeriodsSet] = await Promise.all([
-    getCurrentProfile(supabase),
-    getCompanySettings(supabase),
-    getClosedPeriodsSet(supabase),
-  ]);
-  const closedPeriods = Array.from(closedPeriodsSet);
 
   const page = Number(params.page) || 1;
   const pageSize = Number(params.pageSize) || DEFAULT_PAGE_SIZE;
@@ -51,7 +45,17 @@ export default async function ConducesPage({ searchParams }: PageProps) {
     sortDir: (params.sortDir as DeliveryNotesFilters["sortDir"]) ?? "desc",
   };
 
-  const { rows, count } = await getDeliveryNotes(supabase, filters);
+  // Las 4 consultas son independientes entre sí — las disparamos en paralelo.
+  // Antes `getDeliveryNotes` corría secuencial después del Promise.all, añadiendo
+  // un round trip extra en cada carga de la página.
+  const [profile, company, closedPeriodsSet, deliveryNotes] = await Promise.all([
+    getCurrentProfile(supabase),
+    getCompanySettings(supabase),
+    getClosedPeriodsSet(supabase),
+    getDeliveryNotes(supabase, filters),
+  ]);
+  const closedPeriods = Array.from(closedPeriodsSet);
+  const { rows, count } = deliveryNotes;
 
   return (
     <div>

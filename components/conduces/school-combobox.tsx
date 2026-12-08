@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { Check, ChevronsUpDown, Loader2, School as SchoolIcon } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -15,30 +15,46 @@ interface SchoolComboboxProps {
   onSelect: (school: SchoolSearchResult) => void;
   placeholder?: string;
   disabled?: boolean;
+  /** IDs de centros ya seleccionados (multi-select). No aparecen en la lista. */
+  excludeIds?: string[];
 }
 
 /**
- * Selector inteligente de centro escolar: escribe o selecciona por código,
- * nombre o director; al elegir uno, el llamador recibe todos sus datos para
- * autocompletar el resto del formulario.
+ * Selector inteligente de centro escolar: al abrir se ven los primeros centros
+ * activos sin necesidad de escribir; escribiendo se filtra por código, nombre o
+ * director; al elegir uno el llamador recibe todos sus datos.
  */
-export function SchoolCombobox({ value, onSelect, placeholder, disabled }: SchoolComboboxProps) {
+export function SchoolCombobox({
+  value,
+  onSelect,
+  placeholder,
+  disabled,
+  excludeIds,
+}: SchoolComboboxProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search, 250);
   const [results, setResults] = useState<SchoolSearchResult[]>([]);
   const [isPending, startTransition] = useTransition();
 
+  // Estable para no refetchear por cambios de referencia sin cambios reales.
+  const excludeKey = useMemo(() => (excludeIds ?? []).join(","), [excludeIds]);
+
   useEffect(() => {
     if (!open) return;
     startTransition(async () => {
-      const data = await searchSchoolsAction(debouncedSearch);
+      const data = await searchSchoolsAction(debouncedSearch, excludeKey ? excludeKey.split(",") : []);
       setResults(data);
     });
-  }, [debouncedSearch, open]);
+  }, [debouncedSearch, open, excludeKey]);
+
+  function handleOpenChange(next: boolean) {
+    if (!next) setSearch("");
+    setOpen(next);
+  }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
           type="button"
@@ -55,7 +71,9 @@ export function SchoolCombobox({ value, onSelect, placeholder, disabled }: Schoo
                 <span className="font-mono">{value.code}</span> — {value.name}
               </span>
             ) : (
-              <span className="text-muted-foreground">{placeholder ?? "Escriba o seleccione el código del centro"}</span>
+              <span className="text-muted-foreground">
+                {placeholder ?? "Escriba o seleccione el código del centro"}
+              </span>
             )}
           </span>
           <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
@@ -76,7 +94,11 @@ export function SchoolCombobox({ value, onSelect, placeholder, disabled }: Schoo
             )}
             {!isPending && results.length === 0 && (
               <CommandEmpty>
-                {search ? "No se encontraron centros con ese criterio." : "Escriba para buscar un centro."}
+                {search
+                  ? "No se encontraron centros con ese criterio."
+                  : excludeKey
+                    ? "No hay más centros disponibles."
+                    : "No hay centros activos todavía."}
               </CommandEmpty>
             )}
             <CommandGroup>

@@ -4,14 +4,14 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/services/profiles.service";
 import { permissions } from "@/lib/permissions";
-import { deliveryNoteSchema, quickEntryBatchSchema } from "@/lib/validators";
+import { deliveryNoteSchema, multiDeliveryNoteSchema, quickEntryBatchSchema } from "@/lib/validators";
 import * as deliveryNotesService from "@/services/delivery-notes.service";
 import { getClosedPeriodsSet } from "@/services/monthly-closing.service";
 import { logAction } from "@/services/audit-log.service";
 import { AUDIT_ACTIONS } from "@/lib/audit-actions";
 import { translateSupabaseError } from "@/lib/db-errors";
 import { MONTH_NAMES } from "@/lib/constants";
-import { isDateInClosedPeriod } from "@/lib/utils";
+import { isDateInClosedPeriod, padDeliveryNumber } from "@/lib/utils";
 import type { ActionResult, DeliveryNotesFilters, DeliveryNoteWithSchool } from "@/types";
 
 /** Mensaje amistoso reutilizado por create/update cuando la fecha elegida cae en un período cerrado. */
@@ -301,5 +301,120 @@ export async function createDeliveryNotesBatchAction(input: {
     success: true,
     message: `✅ Se guardaron ${data.insertedCount} conduces correctamente.`,
     data: { insertedCount: data.insertedCount },
+  };
+}
+
+/**
+ * Crea múltiples conduces desde el formulario Nuevo Conduce (multi-select de centros).
+ * Reusa el RPC batch `create_delivery_notes_batch` — mismo contrato atómico (todo o nada),
+ * misma validación de período cerrado a nivel DB. Resuelve N números consecutivos:
+ * en modo automático, consumiendo la secuencia N-1 veces más (puede dejar gaps si otro
+ * form corre en paralelo, igual que hoy); en modo manual, autoincrementando desde el primero.
+ */
+export async function createMultipleDeliveryNotesAction(input: {
+  date: string;
+  numberMode: "automatic" | "manual";
+  firstDeliveryNumber: string;
+  serviceType: string;
+  menuId: string | null;
+  productDescription: string;
+  observations: string;
+  schools: Array<{ schoolId: string; rationQuantity: number }>;
+}): Promise<
+  ActionResult<{ insertedCount: number; ids: string[]; deliveryNumbers: string[] }>
+> {
+  const supabase = await createClient();
+  const profile = await getCurrentProfile(supabase);
+
+  if (!profile || !permissions.canCreateDeliveryNote(profile.role)) {
+    return { success: false, message: "No tiene permiso para registrar conduces." };
+  }
+
+  const parsed = multiDeliveryNoteSchema.safeParse(input);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0];
+    return { success: false, message: firstIssue?.message ?? "Revise los datos del formulario." };
+  }
+
+  const uniqueSchoolIds = new Set(parsed.data.schools.map((s) => s.schoolId));
+  if (uniqueSchoolIds.size !== parsed.data.schools.length) {
+    return { success: false, message: "No puede seleccionar el mismo centro dos veces." };
+  }
+
+  // Aviso amistoso; el RPC vuelve a validar atómicamente.
+  const closedPeriods = await getClosedPeriodsSet(supabase);
+  if (isDateInClosedPeriod(closedPeriods, parsed.data.date)) {
+    return {
+      success: false,
+      message: `${periodClosedMessage(parsed.data.date)} No se guardó ningún conduce.`,
+    };
+  }
+
+  const total = parsed.data.schools.length;
+  const deliveryNumbers: string[] = [parsed.data.firstDeliveryNumber.trim()];
+
+  if (total > 1) {
+    if (parsed.data.numberMode === "automatic") {
+      for (let i = 1; i < total; i++) {
+        const next = await deliveryNotesService.getNextDeliveryNumber(supabase);
+        if (!next) {
+          return {
+            success: false,
+            message: "No se pudo reservar la numeración automática. Intente de nuevo.",
+          };
+        }
+        deliveryNumbers.push(next);
+      }
+    } else {
+      // Autoincremento desde el primer número manual.
+      for (let i = 1; i < total; i++) {
+        const prev = deliveryNumbers[i - 1] as string;
+        const match = prev.match(/^0*(\d+)$/);
+        if (!match) {
+          return {
+            success: false,
+            message: `No se puede autoincrementar un número no numérico (${prev}). Use modo Automático o ingrese numeración numérica.`,
+          };
+        }
+        const nextNum = Number(match[1]) + 1;
+        deliveryNumbers.push(padDeliveryNumber(nextNum, prev.length));
+      }
+    }
+  }
+
+  const rows = parsed.data.schools.map((s, i) => ({
+    delivery_number: deliveryNumbers[i] as string,
+    date: parsed.data.date,
+    school_id: s.schoolId,
+    ration_quantity: s.rationQuantity,
+    service_type: parsed.data.serviceType,
+    menu_id: parsed.data.menuId ?? null,
+    product_description: parsed.data.productDescription || null,
+    observations: parsed.data.observations || null,
+  }));
+
+  const { data, error } = await deliveryNotesService.createDeliveryNotesBatch(supabase, rows);
+
+  if (error || !data) {
+    return { success: false, message: translateSupabaseError(error, { batch: true }) };
+  }
+
+  await logAction(supabase, {
+    userId: profile.id,
+    action: AUDIT_ACTIONS.DELIVERY_CREATED_BATCH,
+    entityType: "delivery_note",
+    metadata: { count: data.insertedCount, date: parsed.data.date, source: "nuevo_conduce_multi" },
+  });
+
+  revalidatePath("/conduces");
+  revalidatePath("/dashboard");
+
+  return {
+    success: true,
+    message:
+      data.insertedCount === 1
+        ? "✅ Conduce guardado correctamente."
+        : `✅ Se guardaron ${data.insertedCount} conduces correctamente.`,
+    data: { insertedCount: data.insertedCount, ids: data.ids, deliveryNumbers },
   };
 }

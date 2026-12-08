@@ -10,10 +10,14 @@ import { logAction } from "@/services/audit-log.service";
 import { AUDIT_ACTIONS } from "@/lib/audit-actions";
 import type { ActionResult, SchoolSearchResult } from "@/types";
 
-/** Búsqueda del selector inteligente de centro (código, nombre o director). */
-export async function searchSchoolsAction(term: string): Promise<SchoolSearchResult[]> {
+/** Búsqueda del selector inteligente de centro (código, nombre o director).
+ *  `excludeIds` permite ocultar centros ya seleccionados en el multi-select. */
+export async function searchSchoolsAction(
+  term: string,
+  excludeIds: string[] = [],
+): Promise<SchoolSearchResult[]> {
   const supabase = await createClient();
-  return schoolsService.searchSchools(supabase, term, 8);
+  return schoolsService.searchSchools(supabase, term, 8, excludeIds);
 }
 
 /** Autocompletado exacto cuando el usuario termina de escribir un código completo. */

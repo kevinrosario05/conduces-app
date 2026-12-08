@@ -390,6 +390,10 @@ export interface Database {
         Args: { p_id: string; p_delivery_number: string; p_date: string; p_reason?: string | null };
         Returns: boolean;
       };
+      get_dashboard_stats: {
+        Args: { p_today: string; p_month_start: string };
+        Returns: Json;
+      };
       next_delivery_number: {
         Args: Record<string, never>;
         Returns: string;

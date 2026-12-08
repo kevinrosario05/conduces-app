@@ -17,9 +17,12 @@ export async function getDeliveryNotes(
   const sortBy = filters.sortBy ?? "date";
   const sortDir = filters.sortDir ?? "desc";
 
+  // `estimated` evita el COUNT(*) sincrónico que corre Postgres por cada filtro:
+  // usa estadísticas del planner (basadas en ANALYZE) para la paginación. En listas
+  // de miles de filas la diferencia es grande; con decenas se comporta igual que exact.
   let query = supabase
     .from("delivery_notes")
-    .select(SELECT_WITH_SCHOOL, { count: "exact" })
+    .select(SELECT_WITH_SCHOOL, { count: "estimated" })
     .order(sortBy, { ascending: sortDir === "asc" })
     .order("delivery_number", { ascending: sortDir === "asc" })
     .range(from, to);

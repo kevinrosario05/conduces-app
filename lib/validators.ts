@@ -59,6 +59,47 @@ export const deliveryNoteSchema = z.object({
 
 export type DeliveryNoteFormValues = z.infer<typeof deliveryNoteSchema>;
 
+/** Form schema para "Nuevo Conduce" en modo creación: los centros seleccionados viven en state
+ *  del componente (lista), no en el form, para soportar N>=1 con cantidad editable por centro. */
+export const deliveryNoteCreateFormSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha obligatoria"),
+  deliveryNumber: deliveryNumberSchema,
+  numberMode: z.enum(["automatic", "manual"]).default("automatic"),
+  serviceType: z.enum(SERVICE_TYPES),
+  menuId: z.string().uuid().nullable().optional(),
+  productDescription: z.string().trim().max(3000).optional().or(z.literal("")),
+  observations: z.string().trim().max(2000).optional().or(z.literal("")),
+});
+
+export type DeliveryNoteCreateFormValues = z.infer<typeof deliveryNoteCreateFormSchema>;
+
+/** Payload para crear N conduces desde Nuevo Conduce (multi-select). Cada centro trae su propia
+ *  cantidad de raciones. El resto (fecha, menú, descripción, observaciones, tipo de servicio) se
+ *  comparte entre todos. Numeración se resuelve en el servidor (automática) o se autoincrementa
+ *  desde la primera (manual). */
+export const multiDeliveryNoteSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha obligatoria"),
+  numberMode: z.enum(["automatic", "manual"]),
+  firstDeliveryNumber: deliveryNumberSchema,
+  serviceType: z.enum(SERVICE_TYPES),
+  menuId: z.string().uuid().nullable().optional(),
+  productDescription: z.string().trim().max(3000).optional().or(z.literal("")),
+  observations: z.string().trim().max(2000).optional().or(z.literal("")),
+  schools: z
+    .array(
+      z.object({
+        schoolId: z.string().uuid("Centro inválido"),
+        rationQuantity: z.coerce
+          .number({ invalid_type_error: "Cantidad obligatoria" })
+          .int("Debe ser un entero")
+          .positive("Debe ser mayor que cero"),
+      }),
+    )
+    .min(1, "Seleccione al menos un centro"),
+});
+
+export type MultiDeliveryNoteValues = z.infer<typeof multiDeliveryNoteSchema>;
+
 export const quickEntryRowSchema = z.object({
   deliveryNumber: deliveryNumberSchema,
   code: schoolCodeSchema,

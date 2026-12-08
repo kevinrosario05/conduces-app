@@ -41,20 +41,35 @@ export async function getSchools(supabase: Client, filters: SchoolsListFilters =
   return { rows: data ?? [], count: count ?? 0, page, pageSize };
 }
 
-/** Búsqueda rápida para el selector inteligente de centro (Nuevo Conduce / Registro Rápido). */
-export async function searchSchools(supabase: Client, term: string, limit = 8): Promise<SchoolSearchResult[]> {
+/** Búsqueda rápida para el selector inteligente de centro (Nuevo Conduce / Registro Rápido).
+ *  Si `term` está vacío, devuelve los primeros N centros activos ordenados por código, para que
+ *  el usuario vea opciones al abrir el combobox sin tener que teclear. `excludeIds` filtra
+ *  centros ya seleccionados (multi-select) a nivel de query para no desperdiciar el límite. */
+export async function searchSchools(
+  supabase: Client,
+  term: string,
+  limit = 8,
+  excludeIds: string[] = [],
+): Promise<SchoolSearchResult[]> {
   const trimmed = term.trim();
-  if (!trimmed) return [];
 
-  const escaped = trimmed.replace(/[%_]/g, (m) => `\\${m}`);
-
-  const { data, error } = await supabase
+  let query = supabase
     .from("schools")
     .select("id, code, name, director, phone, address, province, municipality, regional_district, default_rations")
     .eq("active", true)
-    .or(`code.ilike.%${escaped}%,name.ilike.%${escaped}%,director.ilike.%${escaped}%`)
     .order("code", { ascending: true })
     .limit(limit);
+
+  if (trimmed) {
+    const escaped = trimmed.replace(/[%_]/g, (m) => `\\${m}`);
+    query = query.or(`code.ilike.%${escaped}%,name.ilike.%${escaped}%,director.ilike.%${escaped}%`);
+  }
+
+  if (excludeIds.length > 0) {
+    query = query.not("id", "in", `(${excludeIds.join(",")})`);
+  }
+
+  const { data, error } = await query;
 
   if (error) {
     console.error("searchSchools error", error.message);

@@ -3,8 +3,9 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { toast } from "sonner";
-import { Eye, Pencil, Printer, Trash2, MoreHorizontal, RotateCcw, Loader2, Lock } from "lucide-react";
+import { Eye, Pencil, Printer, Trash2, MoreHorizontal, RotateCcw, Loader2, Lock, FilePlus2 } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
@@ -12,14 +13,28 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { SortableHeader } from "@/components/shared/sortable-header";
 import { DeleteDeliveryNoteDialog } from "./delete-delivery-note-dialog";
-import { DownloadPdfButton } from "@/components/pdf/download-pdf-button";
-import { ConduceIndividualPdf } from "@/components/pdf/conduce-individual-pdf";
 import { reactivateDeliveryNoteAction } from "@/actions/delivery-notes.actions";
 import { formatDateDisplay, formatNumber, isDateInClosedPeriod } from "@/lib/utils";
 import { permissions } from "@/lib/permissions";
 import type { Role } from "@/lib/constants";
 import type { CompanySettings, DeliveryNoteWithSchool } from "@/types";
-import { FilePlus2 } from "lucide-react";
+
+/**
+ * El botón PDF arrastra @react-pdf/renderer (~500KB) y el componente del PDF.
+ * Lo cargamos dinámicamente para que el bundle de /conduces no lo incluya:
+ * solo se descarga cuando el usuario abre el menú de acciones de alguna fila.
+ */
+const DeliveryNotePdfButton = dynamic(
+  () => import("./delivery-note-pdf-button").then((m) => ({ default: m.DeliveryNotePdfButton })),
+  {
+    ssr: false,
+    loading: () => (
+      <Button variant="ghost" size="sm" disabled className="w-full justify-start">
+        <Loader2 className="h-4 w-4 animate-spin" /> Preparando PDF…
+      </Button>
+    ),
+  },
+);
 
 export function DeliveryNotesTable({
   notes,
@@ -127,7 +142,7 @@ export function DeliveryNotesTable({
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <div className="px-2 py-1">
-                        <DownloadPdfButtonRow note={note} company={company} />
+                        <DeliveryNotePdfButton note={note} company={company} />
                       </div>
                       {canDelete && !noteClosed && (
                         <>
@@ -174,40 +189,3 @@ export function DeliveryNotesTable({
   );
 }
 
-function DownloadPdfButtonRow({ note, company }: { note: DeliveryNoteWithSchool; company: CompanySettings }) {
-  return (
-    <DownloadPdfButton
-      variant="ghost"
-      label="Descargar PDF"
-      fileName={`Conduce_${note.delivery_number}.pdf`}
-      document={
-        <ConduceIndividualPdf
-          note={{
-            deliveryNumber: note.delivery_number,
-            date: note.date,
-            schoolName: note.school_name_snapshot,
-            schoolCode: note.school_code_snapshot,
-            director: note.director_snapshot,
-            phone: note.phone_snapshot,
-            address: note.address_snapshot,
-            municipality: note.municipality_snapshot,
-            regionalDistrict: note.regional_district_snapshot,
-            serviceType: note.service_type,
-            productDescription: note.product_description,
-            rationQuantity: note.ration_quantity,
-            observations: note.observations,
-            status: note.status,
-          }}
-          company={{
-            companyName: company.company_name,
-            rnc: company.rnc,
-            phone: company.phone,
-            email: company.email,
-            address: company.address,
-            logoUrl: company.logo_url,
-          }}
-        />
-      }
-    />
-  );
-}
